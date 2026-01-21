@@ -1,8 +1,37 @@
 #include "RelCacheTable.h"
 
 #include <cstring>
-
+#include <iostream>
+//stage-4
 RelCacheEntry *RelCacheTable::relCache[MAX_OPEN];
+int RelCacheTable::getSearchIndex(int relId,RecId* searchIndex){
+    if(relId<0||relId>=MAX_OPEN){
+        return E_OUTOFBOUND;
+    }
+    if(relCache[relId]==nullptr){
+        return E_NOTFOUND;
+    }
+    *searchIndex=relCache[relId]->searchIndex;
+    return SUCCESS;
+}
+int RelCacheTable::setSearchIndex(int relId,RecId* searchIndex){
+    if(relId<0||relId>=MAX_OPEN){
+        return E_OUTOFBOUND;
+    }
+    if(relCache[relId]==nullptr){
+        return E_NOTFOUND;
+    }
+    relCache[relId]->searchIndex=*searchIndex;
+    return SUCCESS;
+}
+int RelCacheTable::resetSearchIndex(int relId){
+    RecId temp={-1,-1};
+    return setSearchIndex(relId,&temp);
+}
+
+
+//stage-3
+// RelCacheEntry *RelCacheTable::relCache[MAX_OPEN];
 
 int RelCacheTable::getRelCatEntry(int relId,RelCatEntry *relCatBuf){
     if(relId<0||relId>=MAX_OPEN){

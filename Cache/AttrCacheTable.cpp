@@ -2,7 +2,26 @@
 
 #include <cstring>
 
-AttrCacheEntry *AttrCacheTable::attrCache[MAX_OPEN];
+//stage-4
+AttrCacheEntry* AttrCacheTable::attrCache[MAX_OPEN];
+
+int AttrCacheTable::getAttrCatEntry(int relId,char attrname[ATTR_SIZE],AttrCatEntry *attrCatBuf){
+    if(relId<0||relId>=MAX_OPEN){
+        return E_OUTOFBOUND;
+    }
+    if(attrCache[relId]==nullptr){
+        return E_RELNOTOPEN;
+    }
+    for(AttrCacheEntry* entry = attrCache[relId]; entry != nullptr; entry = entry->next){
+        if(strcmp(entry->attrCatEntry.attrName,attrname)==0){
+            *attrCatBuf=entry->attrCatEntry;
+            return SUCCESS;
+        }
+    }
+    return E_ATTRNOTEXIST;
+}
+
+// AttrCacheEntry *AttrCacheTable::attrCache[MAX_OPEN];
 int AttrCacheTable::getAttrCatEntry(int relId,int attroffset,AttrCatEntry*attrcatBuf){
     if(relId<0||relId>=MAX_OPEN){
         return E_OUTOFBOUND;}

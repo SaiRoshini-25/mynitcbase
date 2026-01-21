@@ -21,13 +21,15 @@ int StaticBuffer::getFreeBuffer(int blockNum){
     if(blockNum<0 || blockNum>=DISK_BLOCKS){
         return E_OUTOFBOUND;
     }
-    int allocatedBuffer;
+    int allocatedBuffer = -1;
     for(int i=0;i<BUFFER_CAPACITY;i++){
         if(metainfo[i].free){
             allocatedBuffer=i;
+            break;
         }
-        
     }
+    if(allocatedBuffer == -1) return E_CACHEFULL;
+
     metainfo[allocatedBuffer].free=false;
     metainfo[allocatedBuffer].blockNum=blockNum;
     return allocatedBuffer;
