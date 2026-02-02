@@ -178,7 +178,8 @@ int BlockAccess::renameAttribute(char relName[ATTR_SIZE],
 }
 
 int BlockAccess::insert(int relId, Attribute *record) {
-    // get the relation catalog entry using relId
+    // get the relation catalog entry from relation cache
+    // ( use RelCacheTable::getRelCatEntry() of Cache Layer)
     RelCatEntry relCatEntry;
     RelCacheTable::getRelCatEntry(relId, &relCatEntry);
 
@@ -186,7 +187,7 @@ int BlockAccess::insert(int relId, Attribute *record) {
     int blockNum = relCatEntry.firstBlk;
 
 
-    // reset the rec_id 
+    // rec_id will be used to store where the new record will be inserted
     RecId rec_id = {-1, -1};
 
     int numOfSlots = relCatEntry.numSlotsPerBlk;
@@ -195,10 +196,15 @@ int BlockAccess::insert(int relId, Attribute *record) {
     int prevBlockNum = -1;
 
     
-    //  Traversing the linked list until a free slot is found OR
-    //  until the end of the list is reached
+    /*
+        Traversing the linked list of existing record blocks of the relation
+        until a free slot is found OR
+        until the end of the list is reached
+    */
     while (blockNum != -1) {
+         // create a RecBuffer object for blockNum (using appropriate constructor!)
         RecBuffer recBuffer(blockNum);
+         // get header of block(blockNum) using RecBuffer::getHeader() function
         HeadInfo header;
         recBuffer.getHeader(&header);
 
@@ -206,7 +212,8 @@ int BlockAccess::insert(int relId, Attribute *record) {
         unsigned char *slotMap = (unsigned char *)malloc(sizeof(unsigned char) * header.numSlots);
         recBuffer.getSlotMap(slotMap);
 
-        // get a free slot using the slot map of the block  
+        // search for free slot in the block 'blockNum' and store it's rec-id in rec_id
+        // (Free slot can be found by iterating over the slot map of the block)
             for (int slot = 0; slot < header.numSlots; slot++) {
             if (slotMap[slot] == SLOT_UNOCCUPIED) {
                 rec_id.block = blockNum;
@@ -214,32 +221,60 @@ int BlockAccess::insert(int relId, Attribute *record) {
                 break;
             }
             }
+             /* if a free slot is found, set rec_id and discontinue the traversal
+           of the linked list of record blocks (break from the loop) */
+        /* slot map stores SLOT_UNOCCUPIED if slot is free and
+           SLOT_OCCUPIED if slot is occupied) */
+
             if (rec_id.slot != -1 and rec_id.block != -1) {
             break;
             }
-
+             /* otherwise, continue to check the next block by updating the
+           block numbers as follows:
+              update prevBlockNum = blockNum
+              update blockNum = header.rblock (next element in the linked
+                                               list of record blocks)
+        */
             prevBlockNum = blockNum;
             blockNum = header.rblock;
 
     }
     
-    // if no free slot found 
+    //  if no free slot is found in existing record blocks (rec_id = {-1, -1}) 
     if (rec_id.block == -1 and rec_id.slot == -1) {
+        // if relation is RELCAT, do not allocate any more blocks
+        //     return E_MAXRELATIONS;
         if (relId == RELCAT_RELID) {
             return E_MAXRELATIONS;
         }
 
-        // get a new block for the relation 
+        // Otherwise,
+        // get a new record block (using the appropriate RecBuffer constructor!)
+        // get the block number of the newly allocated block
         RecBuffer blockBuffer;
         blockNum = blockBuffer.getBlockNum();
+         // (use BlockBuffer::getBlockNum() function)
+        // let ret be the return value of getBlockNum() function call
         if (blockNum == E_DISKFULL) {
         return E_DISKFULL;
         }
-
+         // Assign rec_id.block = new block number(i.e. ret) and rec_id.slot = 0
         rec_id.block = blockNum;
         rec_id .slot = 0;
 
-        // initialize the block's header    
+         /*
+            set the header of the new record block such that it links with
+            existing record blocks of the relation
+            set the block's header as follows:
+            blockType: REC, pblock: -1
+            lblock
+                  = -1 (if linked list of existing record blocks was empty
+                         i.e this is the first insertion into the relation)
+                  = prevBlockNum (otherwise),
+            rblock: -1, numEntries: 0,
+            numSlots: numOfSlots, numAttrs: numOfAttributes
+            (use BlockBuffer::setHeader() function)
+        */   
         HeadInfo blockheader;
         blockheader.pblock = blockheader.rblock = -1;
         blockheader.blockType = REC;
@@ -250,7 +285,11 @@ int BlockAccess::insert(int relId, Attribute *record) {
         blockheader.numSlots = relCatEntry.numSlotsPerBlk;
         blockBuffer.setHeader(&blockheader);
 
-        // initialize the block's slot map
+         /*
+            set block's slot map with all slots marked as free
+            (i.e. store SLOT_UNOCCUPIED for all the entries)
+            (use RecBuffer::setSlotMap() function)
+        */
         unsigned char *slotMap = (unsigned char *)malloc(sizeof(unsigned char) * relCatEntry.numSlotsPerBlk);
         for (int slot = 0; slot < relCatEntry.numSlotsPerBlk; slot++) {
         slotMap[slot] = SLOT_UNOCCUPIED;
@@ -259,12 +298,19 @@ int BlockAccess::insert(int relId, Attribute *record) {
 
         // update the linked list of blocks of the relation
         if (prevBlockNum != -1){
+             // create a RecBuffer object for prevBlockNum
+            // get the header of the block prevBlockNum and
+            // update the rblock field of the header to the new block
+            // number i.e. rec_id.block
+            // (use BlockBuffer::setHeader() function)
             RecBuffer prevBuffer(prevBlockNum);
             HeadInfo prevHeader;
             prevBuffer.getHeader(&prevHeader);
             prevHeader.rblock = blockNum;
             prevBuffer.setHeader(&prevHeader);
         }else{
+             // update first block field in the relation catalog entry to the
+            // new block (using RelCacheTable::setRelCatEntry() function)
             relCatEntry.firstBlk = rec_id.block;
             RelCacheTable::setRelCatEntry(relId, &relCatEntry);
         }
@@ -272,7 +318,8 @@ int BlockAccess::insert(int relId, Attribute *record) {
         RelCacheTable::setRelCatEntry(relId, &relCatEntry);
     }
 
-        // setting the record as dirty 
+         // create a RecBuffer object for rec_id.block
+    // insert the record into rec_id'th slot using RecBuffer.setRecord()) 
         RecBuffer blockBuffer(rec_id.block);
         int ret= blockBuffer.setRecord(record,rec_id.slot);
         if(ret!=SUCCESS){
@@ -280,19 +327,25 @@ int BlockAccess::insert(int relId, Attribute *record) {
                 exit(1);
         }
        
-        // update the slot map of the block to mark the slot as occupied
+        /* update the slot map of the block by marking entry of the slot to
+       which record was inserted as occupied) */
+    // (ie store SLOT_OCCUPIED in free_slot'th entry of slot map)
+    // (use RecBuffer::getSlotMap() and RecBuffer::setSlotMap() functions)
         unsigned char *slotMap=(unsigned char *)malloc(sizeof(unsigned char )*relCatEntry.numSlotsPerBlk);
         blockBuffer.getSlotMap(slotMap);
         slotMap[rec_id.slot]=SLOT_OCCUPIED;
         blockBuffer.setSlotMap(slotMap);
             
-        // increment the numEntries field in the header
+         // increment the numEntries field in the header of the block to
+    // which record was inserted
+    // (use BlockBuffer::getHeader() and BlockBuffer::setHeader() functions)
         HeadInfo header;
         blockBuffer.getHeader(&header);
         header.numEntries=header.numEntries+1;
         blockBuffer.setHeader(&header);
 
-        // Increment the number of records field in the relation cache entry
+        // Increment the number of records field in the relation cache entry for
+    // the relation. (use RelCacheTable::setRelCatEntry function)
         relCatEntry.numRecs++;
         RelCacheTable::setRelCatEntry(relId,&relCatEntry);
 
