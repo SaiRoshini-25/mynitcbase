@@ -74,30 +74,78 @@ OpenRelTable::OpenRelTable(){
     strcpy(tableMetaInfo[ATTRCAT_RELID].relName,"ATTRIBUTECAT");  
 }
 
-OpenRelTable::~OpenRelTable(){
+OpenRelTable::~OpenRelTable() {
+
     for(int i=2;i<MAX_OPEN;i++){
         if(!tableMetaInfo[i].free){
             OpenRelTable::closeRel(i);
         }
     }
-    for(int i=0;i<2;i++){
-        if(RelCacheTable::relCache[i]){
-            free(RelCacheTable::relCache[i]);
-            RelCacheTable::relCache[i]=nullptr;
-        }
+
+    /**** Closing the catalog relations in the relation cache ****/
+
+    //releasing the relation cache entry of the attribute catalog
+
+    if(RelCacheTable::relCache[ATTRCAT_RELID] != nullptr &&
+       RelCacheTable::relCache[ATTRCAT_RELID]->dirty == true){
+        // get relation catalog entry
+        RelCatEntry relcatBuffer;
+        RelCacheTable::getRelCatEntry(ATTRCAT_RELID,&relcatBuffer);
+        // convert relcat entry to record
+        Attribute record[RELCAT_NO_ATTRS];
+        RelCacheTable::relCatEntryToRecord(&relcatBuffer,record);
+        RecId recId=RelCacheTable::relCache[ATTRCAT_RELID]->recId;
+        // write back to disk using RecBuffer
+        RecBuffer relCatBlock(recId.block);
+        relCatBlock.setRecord(record,recId.slot);
+    }
+    if(RelCacheTable::relCache[ATTRCAT_RELID] != nullptr){
+        free(RelCacheTable::relCache[ATTRCAT_RELID]);
+        RelCacheTable::relCache[ATTRCAT_RELID] = nullptr;
     }
 
-    /* FIX: ATTRIBUTE CACHE IS A LINKED LIST → FREE ALL NODES */
-    for(int i=0;i<2;i++){
-        AttrCacheEntry *curr = AttrCacheTable::attrCache[i];
-        while(curr){
-            AttrCacheEntry *next = curr->next;
+
+    //releasing the relation cache entry of the relation catalog
+
+    if(RelCacheTable::relCache[RELCAT_RELID] != nullptr &&
+       RelCacheTable::relCache[RELCAT_RELID]->dirty == true){
+        // get relation catalog entry
+        RelCatEntry relcatBuffer;
+        RelCacheTable::getRelCatEntry(RELCAT_RELID,&relcatBuffer);
+        // convert relcat entry to record
+        Attribute record[RELCAT_NO_ATTRS];
+        RelCacheTable::relCatEntryToRecord(&relcatBuffer,record);
+        RecId recId=RelCacheTable::relCache[RELCAT_RELID]->recId;
+        // write back to disk using RecBuffer
+        RecBuffer relCatBlock(recId.block);
+        relCatBlock.setRecord(record,recId.slot);
+    }
+    if(RelCacheTable::relCache[RELCAT_RELID] != nullptr){
+        free(RelCacheTable::relCache[RELCAT_RELID]);
+        RelCacheTable::relCache[RELCAT_RELID] = nullptr;
+    }
+
+    // free the memory allocated for the attribute cache entries of the
+    // relation catalog and the attribute catalog
+    for(int i=RELCAT_RELID;i<=ATTRCAT_RELID;i++){
+        AttrCacheEntry *curr=AttrCacheTable::attrCache[i];
+        AttrCacheEntry *next=NULL;
+        while(curr!=nullptr){
+            next=curr->next;
+            if(curr->dirty==true){
+                AttrCatEntry attrCatEntry=curr->attrCatEntry;
+                Attribute AttrCatrecord[ATTRCAT_NO_ATTRS];
+                AttrCacheTable::attrCatEntryToRecord(&attrCatEntry,AttrCatrecord);
+                RecBuffer attrCatBlock(curr->recId.block);
+                attrCatBlock.setRecord(AttrCatrecord,curr->recId.slot);
+            }
             free(curr);
-            curr = next;
+            curr=next;
         }
-        AttrCacheTable::attrCache[i]=nullptr;
+        AttrCacheTable::attrCache[i] = nullptr;
     }
 }
+
 
 int OpenRelTable::getFreeOpenRelTableEntry(){
     for(int i=0;i<MAX_OPEN;i++){

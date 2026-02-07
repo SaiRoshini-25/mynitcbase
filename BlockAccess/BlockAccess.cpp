@@ -350,4 +350,192 @@ int BlockAccess::insert(int relId, Attribute *record) {
         RelCacheTable::setRelCatEntry(relId,&relCatEntry);
 
         return SUCCESS;
+}
+
+int BlockAccess::search(int relId,Attribute *record,char attrName[ATTR_SIZE],Attribute attrVal,int op){
+    // Declare a variable called recid to store the searched record
+    RecId recId;
+
+    /* search for the record id (recid) corresponding to the attribute with
+    attribute name attrName, with value attrval and satisfying the condition op
+    using linearSearch() */
+    recId=linearSearch(relId,attrName,attrVal,op);
+    // if there's no record satisfying the given condition (recId = {-1, -1})
+    //    return E_NOTFOUND;
+    if(recId.block==-1 && recId.slot==-1){
+        return E_NOTFOUND;
+    }
+
+    /* Copy the record with record id (recId) to the record buffer (record)
+       For this Instantiate a RecBuffer class object using recId and
+       call the appropriate method to fetch the record
+    */
+    RecBuffer recBuffer(recId.block);
+    int ret=recBuffer.getRecord(record,recId.slot);
+    if(ret!=SUCCESS){
+        return ret;
+    }
+    return SUCCESS;
+}
+
+int BlockAccess::deleteRelation(char relName[ATTR_SIZE]) {
+
+    // if the relation to delete is either Relation Catalog or Attribute Catalog,
+    //     return E_NOTPERMITTED
+    // (check if the relation names are either "RELATIONCAT" and "ATTRIBUTECAT".
+    // you may use the following constants: RELCAT_NAME and ATTRCAT_NAME)
+    if (strcmp(relName, RELCAT_RELNAME) == 0 ||
+        strcmp(relName, ATTRCAT_RELNAME) == 0) {
+        return E_NOTPERMITTED;
+    }
+
+    /* reset the searchIndex of the relation catalog using
+       RelCacheTable::resetSearchIndex() */
+    RelCacheTable::resetSearchIndex(RELCAT_RELID);
+
+    Attribute relNameAttr; // (stores relName as type union Attribute)
+    // assign relNameAttr.sVal = relName
+    strcpy(relNameAttr.sVal, relName);
+
+    //  linearSearch on the relation catalog for RelName = relNameAttr
+    RecId relCatRecId =
+        BlockAccess::linearSearch(RELCAT_RELID,
+                                  RELCAT_ATTR_RELNAME,
+                                  relNameAttr,
+                                  EQ);
+
+    // if the relation does not exist (linearSearch returned {-1, -1})
+    //     return E_RELNOTEXIST
+    if (relCatRecId.block == -1 || relCatRecId.slot == -1) {
+        return E_RELNOTEXIST;
+    }
+
+    Attribute relCatEntryRecord[RELCAT_NO_ATTRS];
+
+    /* store the relation catalog record corresponding to the relation in
+       relCatEntryRecord using RecBuffer.getRecord */
+    RecBuffer relCatBuffer(relCatRecId.block);
+    relCatBuffer.getRecord(relCatEntryRecord, relCatRecId.slot);
+
+    /* get the first record block of the relation (firstBlock) using the
+       relation catalog entry record */
+    /* get the number of attributes corresponding to the relation (numAttrs)
+       using the relation catalog entry record */
+    int firstBlock =
+        relCatEntryRecord[RELCAT_FIRST_BLOCK_INDEX].nVal;
+    int numAttrs =
+        relCatEntryRecord[RELCAT_NO_ATTRIBUTES_INDEX].nVal;
+
+    /*
+     Delete all the record blocks of the relation
+    */
+    int currentBlockNum = firstBlock;
+    while (currentBlockNum != -1) {
+        RecBuffer currentBlockBuffer(currentBlockNum);
+        HeadInfo currentBlockHeader;
+        currentBlockBuffer.getHeader(&currentBlockHeader);
+        int nextBlock = currentBlockHeader.rblock;
+        currentBlockBuffer.releaseBlock();
+        currentBlockNum = nextBlock;
+    }
+
+    /***
+        Deleting attribute catalog entries corresponding the relation and index
+        blocks corresponding to the relation with relName on its attributes
+    ***/
+
+    // reset the searchIndex of the attribute catalog
+    RelCacheTable::resetSearchIndex(ATTRCAT_RELID);
+
+    int numberOfAttributesDeleted = 0;
+
+    while (true) {
+
+        // attrCatRecId = linearSearch on attribute catalog for RelName = relNameAttr
+        RecId attrCatRecId =
+            BlockAccess::linearSearch(ATTRCAT_RELID,
+                                      RELCAT_ATTR_RELNAME,
+                                      relNameAttr,
+                                      EQ);
+
+        // if no more attributes to iterate over (attrCatRecId == {-1, -1})
+        //     break;
+        if (attrCatRecId.block == -1 && attrCatRecId.slot == -1) {
+            break;
         }
+
+        numberOfAttributesDeleted++;
+
+        RecBuffer attrCatBlockBuffer(attrCatRecId.block);
+        HeadInfo attrCatHeader;
+        attrCatBlockBuffer.getHeader(&attrCatHeader);
+
+        Attribute attrCatRecord[ATTRCAT_NO_ATTRS];
+        attrCatBlockBuffer.getRecord(attrCatRecord, attrCatRecId.slot);
+
+        int rootBlock =
+            attrCatRecord[ATTRCAT_ROOT_BLOCK_INDEX].nVal;
+
+        unsigned char slotmap[attrCatHeader.numSlots];
+        attrCatBlockBuffer.getSlotMap(slotmap);
+        slotmap[attrCatRecId.slot] = SLOT_UNOCCUPIED;
+        attrCatBlockBuffer.setSlotMap(slotmap);
+
+        attrCatHeader.numEntries--;
+        attrCatBlockBuffer.setHeader(&attrCatHeader);
+
+        if (attrCatHeader.numEntries == 0) {
+
+            RecBuffer prevBlock(attrCatHeader.lblock);
+            HeadInfo leftHeader;
+            prevBlock.getHeader(&leftHeader);
+            leftHeader.rblock = attrCatHeader.rblock;
+            prevBlock.setHeader(&leftHeader);
+
+            if (attrCatHeader.rblock != INVALID_BLOCKNUM) {
+                RecBuffer nextBlock(attrCatHeader.rblock);
+                HeadInfo rightHeader;
+                nextBlock.getHeader(&rightHeader);
+                rightHeader.lblock = attrCatHeader.lblock;
+                nextBlock.setHeader(&rightHeader);
+            } else {
+                RelCatEntry relCatEntryBuffer;
+                RelCacheTable::getRelCatEntry(ATTRCAT_RELID,
+                                              &relCatEntryBuffer);
+                relCatEntryBuffer.lastBlk =attrCatHeader.lblock;
+                RelCacheTable::setRelCatEntry(ATTRCAT_RELID,
+                                              &relCatEntryBuffer);
+            }
+
+            attrCatBlockBuffer.releaseBlock();
+        }
+
+        // if index exists for the attribute (rootBlock != -1), call bplus destroy
+        if (rootBlock != -1) {
+            // BPlusTree::bPlusDestroy(rootBlock);
+        }
+    }
+
+    /*** Delete the entry corresponding to the relation from relation catalog ***/
+    HeadInfo relCatHeader;
+    relCatBuffer.getHeader(&relCatHeader);
+    relCatHeader.numEntries--;
+    relCatBuffer.setHeader(&relCatHeader);
+
+    unsigned char slotmap[relCatHeader.numSlots];
+    relCatBuffer.getSlotMap(slotmap);
+    slotmap[relCatRecId.slot] = SLOT_UNOCCUPIED;
+    relCatBuffer.setSlotMap(slotmap);
+
+    /*** Updating the Relation Cache Table ***/
+    RelCatEntry relCatEntryBuffer;
+    RelCacheTable::getRelCatEntry(RELCAT_RELID, &relCatEntryBuffer);
+    relCatEntryBuffer.numRecs--;
+    RelCacheTable::setRelCatEntry(RELCAT_RELID, &relCatEntryBuffer);
+
+    RelCacheTable::getRelCatEntry(ATTRCAT_RELID, &relCatEntryBuffer);
+    relCatEntryBuffer.numRecs -= numberOfAttributesDeleted;
+    RelCacheTable::setRelCatEntry(ATTRCAT_RELID, &relCatEntryBuffer);
+
+    return SUCCESS;
+}

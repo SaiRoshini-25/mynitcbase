@@ -119,6 +119,9 @@ int Algebra::insert(char relName[ATTR_SIZE], int nAttrs, char record[][ATTR_SIZE
     for (int i=0;i<nAttrs;i++){
         // get the attr-cat entry for the i'th attribute from the attr-cache
         // (use AttrCacheTable::getAttrCatEntry())
+         // trim newline / carriage return / semicolon
+        record[i][strcspn(record[i], "\r\n;")] = '\0';
+        
         AttrCatEntry attrCatEntry;
         AttrCacheTable::getAttrCatEntry(relId,i,&attrCatEntry);
         int type=attrCatEntry.attrType;
